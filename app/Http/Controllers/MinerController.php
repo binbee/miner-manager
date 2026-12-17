@@ -5,9 +5,11 @@ namespace App\Http\Controllers;
 use App\Http\Requests\StoreMinerRequest;
 use App\Http\Requests\UpdatePoolRequest;
 use App\Models\Miner;
+use App\Models\PoolAuditLog;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\View\View;
 
 class MinerController extends Controller
@@ -53,13 +55,36 @@ class MinerController extends Controller
     }
 
     /**
-     * Change only the pool URL of a miner the logged-in user owns.
+     * Change only the pool URL of a miner the logged-in user owns, and audit the change.
+     *
+     * The row is re-read with a lock inside the transaction, so the logged old value is
+     * accurate even if another request changes the same miner at the same time.
      */
     public function updatePool(UpdatePoolRequest $request, Miner $miner): RedirectResponse
     {
         $this->authorize('update', $miner);
 
-        $miner->update($request->validated());
+        DB::transaction(function () use ($request, $miner): void {
+            $lockedMiner = Miner::query()->whereKey($miner->getKey())->lockForUpdate()->firstOrFail();
+
+            $lockedMiner->fill($request->validated());
+
+            if (! $lockedMiner->isDirty('pool_url')) {
+                return;
+            }
+
+            $oldPoolUrl = $lockedMiner->getOriginal('pool_url');
+
+            $lockedMiner->save();
+
+            PoolAuditLog::create([
+                'user_id' => $request->user()->getKey(),
+                'miner_id' => $lockedMiner->getKey(),
+                'old_value' => $oldPoolUrl,
+                'new_value' => $lockedMiner->pool_url,
+                'ip_address' => $request->ip(),
+            ]);
+        });
 
         return redirect()->route('miners.index')->with('status', 'pool-updated');
     }

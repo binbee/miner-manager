@@ -21,7 +21,9 @@ Route::middleware('auth')->group(function () {
     Route::get('/miners/create', [MinerController::class, 'create'])->name('miners.create');
     Route::post('/miners', [MinerController::class, 'store'])->name('miners.store');
     Route::get('/miners/{miner}/pool', [MinerController::class, 'editPool'])->name('miners.pool.edit');
-    Route::patch('/miners/{miner}/pool', [MinerController::class, 'updatePool'])->name('miners.pool.update');
+    Route::patch('/miners/{miner}/pool', [MinerController::class, 'updatePool'])
+        ->middleware('throttle:pool-change')
+        ->name('miners.pool.update');
 });
 
 require __DIR__.'/auth.php';
