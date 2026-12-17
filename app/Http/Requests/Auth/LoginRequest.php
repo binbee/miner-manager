@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests\Auth;
 
+use App\Models\User;
 use Illuminate\Auth\Events\Lockout;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
@@ -41,13 +42,36 @@ class LoginRequest extends FormRequest
     /**
      * Attempt to authenticate the request's credentials.
      *
+     * Users without 2FA are logged in exactly as before (attemptWhen behaves like attempt).
+     * For a user with confirmed 2FA the password is checked but they are NOT logged in:
+     * the callback returns false and the user is returned, so the caller can start the
+     * two-factor challenge.
+     *
+     * @return User|null The user who still has to pass the 2FA challenge, or null if now logged in
+     *
      * @throws ValidationException
      */
-    public function authenticate(): void
+    public function authenticate(): ?User
     {
         $this->ensureIsNotRateLimited();
 
-        if (! Auth::attempt($this->only('email', 'password'), $this->boolean('remember'))) {
+        $userAwaitingTwoFactor = null;
+
+        $loggedIn = Auth::attemptWhen(
+            $this->only('email', 'password'),
+            function (User $user) use (&$userAwaitingTwoFactor): bool {
+                if ($user->hasEnabledTwoFactorAuthentication()) {
+                    $userAwaitingTwoFactor = $user;
+
+                    return false;
+                }
+
+                return true;
+            },
+            $this->boolean('remember'),
+        );
+
+        if (! $loggedIn && $userAwaitingTwoFactor === null) {
             RateLimiter::hit($this->throttleKey());
 
             throw ValidationException::withMessages([
@@ -56,6 +80,8 @@ class LoginRequest extends FormRequest
         }
 
         RateLimiter::clear($this->throttleKey());
+
+        return $userAwaitingTwoFactor;
     }
 
     /**

@@ -24,9 +24,21 @@ class AuthenticatedSessionController extends Controller
      */
     public function store(LoginRequest $request): RedirectResponse
     {
-        $request->authenticate();
+        $userAwaitingTwoFactor = $request->authenticate();
 
         $request->session()->regenerate();
+
+        if ($userAwaitingTwoFactor !== null) {
+            // Password was correct but 2FA is on: the user is NOT logged in. Only their id (plus
+            // the remember-me choice and a start time, so the state expires) goes in the session.
+            $request->session()->put(TwoFactorChallengeController::SESSION_KEY, [
+                'user_id' => $userAwaitingTwoFactor->getKey(),
+                'remember' => $request->boolean('remember'),
+                'started_at' => now()->getTimestamp(),
+            ]);
+
+            return redirect()->route('two-factor.challenge');
+        }
 
         return redirect()->intended(route('dashboard', absolute: false));
     }

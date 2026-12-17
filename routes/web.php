@@ -3,6 +3,7 @@
 use App\Http\Controllers\AvatarController;
 use App\Http\Controllers\MinerController;
 use App\Http\Controllers\ProfileController;
+use App\Http\Controllers\TwoFactorController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/', function () {
@@ -21,6 +22,18 @@ Route::middleware('auth')->group(function () {
     Route::post('/profile/avatar', [AvatarController::class, 'update'])
         ->middleware('throttle:avatar-upload')
         ->name('profile.avatar.update');
+
+    // Enrolling an authenticator requires a recent password confirmation (15 minutes rather than
+    // the default 3 hours), so a hijacked session cannot enrol the attacker's phone.
+    Route::post('/profile/two-factor', [TwoFactorController::class, 'enable'])
+        ->middleware('password.confirm:password.confirm,900')
+        ->name('two-factor.enable');
+    Route::post('/profile/two-factor/confirm', [TwoFactorController::class, 'confirm'])
+        ->middleware(['password.confirm:password.confirm,900', 'throttle:two-factor'])
+        ->name('two-factor.confirm');
+    Route::delete('/profile/two-factor', [TwoFactorController::class, 'disable'])->name('two-factor.disable');
+    Route::post('/profile/two-factor/recovery-codes', [TwoFactorController::class, 'regenerateRecoveryCodes'])
+        ->name('two-factor.recovery-codes');
 
     Route::get('/miners', [MinerController::class, 'index'])->name('miners.index');
     Route::get('/miners/create', [MinerController::class, 'create'])->name('miners.create');
