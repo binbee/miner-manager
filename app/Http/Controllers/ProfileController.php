@@ -7,6 +7,7 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Redirect;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\View\View;
 
 class ProfileController extends Controller
@@ -49,6 +50,11 @@ class ProfileController extends Controller
         $user = $request->user();
 
         Auth::logout();
+
+        // Remove the avatar from the private disk; the path only ever comes from our own record.
+        if ($user->avatar_path !== null && str_starts_with($user->avatar_path, 'avatars/')) {
+            Storage::disk('local')->delete($user->avatar_path);
+        }
 
         $user->delete();
 

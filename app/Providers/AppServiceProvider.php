@@ -28,5 +28,12 @@ class AppServiceProvider extends ServiceProvider
             // The route sits behind auth, so the IP fallback only guards against misconfiguration.
             return Limit::perMinute(10)->by($user ? 'user:'.$user->getAuthIdentifier() : 'ip:'.$request->ip());
         });
+
+        RateLimiter::for('avatar-upload', function (Request $request): Limit {
+            $user = $request->user();
+
+            // Decoding and re-encoding images is CPU- and memory-heavy, so keep this tight.
+            return Limit::perMinute(5)->by($user ? 'user:'.$user->getAuthIdentifier() : 'ip:'.$request->ip());
+        });
     }
 }

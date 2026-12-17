@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\AvatarController;
 use App\Http\Controllers\MinerController;
 use App\Http\Controllers\ProfileController;
 use Illuminate\Support\Facades\Route;
@@ -16,6 +17,10 @@ Route::middleware('auth')->group(function () {
     Route::get('/profile', [ProfileController::class, 'edit'])->name('profile.edit');
     Route::patch('/profile', [ProfileController::class, 'update'])->name('profile.update');
     Route::delete('/profile', [ProfileController::class, 'destroy'])->name('profile.destroy');
+    Route::get('/profile/avatar', [AvatarController::class, 'show'])->name('profile.avatar.show');
+    Route::post('/profile/avatar', [AvatarController::class, 'update'])
+        ->middleware('throttle:avatar-upload')
+        ->name('profile.avatar.update');
 
     Route::get('/miners', [MinerController::class, 'index'])->name('miners.index');
     Route::get('/miners/create', [MinerController::class, 'create'])->name('miners.create');
