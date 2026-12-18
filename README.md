@@ -1,9 +1,14 @@
-## Part 2 (code review):
- see [CODE_REVIEW.md](CODE_REVIEW.md).
- 
 # Miner Manager
 
 A Laravel 13 app (Breeze, Blade) for managing your crypto miners and their stratum pool settings.
+
+## Task parts
+
+- **Part 1, the app:** setup and features are in the next two sections.
+- **Part 2, code review:** see [CODE_REVIEW.md](CODE_REVIEW.md).
+- **Part 3, deployment and backups:** [below](#part-3-deployment-and-backups).
+- **Part 4, AI workflow:** [below](#part-4-ai-workflow).
+- **What I would improve with more time:** at the end of this file.
 
 ## Setup
 
@@ -18,7 +23,7 @@ A Laravel 13 app (Breeze, Blade) for managing your crypto miners and their strat
 
 ```sh
 composer install
-cp .env.example .env
+cp .env.example .env        # on Windows PowerShell: copy .env.example .env
 php artisan key:generate
 php artisan migrate
 npm install
@@ -62,7 +67,7 @@ php artisan test
 ## How it works
 
 - **Miners:** each miner belongs to a user. `MinerPolicy` allows view, update and delete only for the owner. `user_id` is never mass-assignable; `store` sets it from the logged-in user.
-- **Pool URL validation:** one shared rule, `App\Rules\StratumPoolUrl`, for adding a miner and changing its pool: `stratum+tcp://` or `stratum+ssl://`, then `host:port` (port 1–65535). No spaces, credentials or paths, and at most 255 characters.
+- **Pool URL validation:** one shared rule, `App\Rules\StratumPoolUrl`, for adding a miner and changing its pool: `stratum+tcp://` or `stratum+ssl://`, then `host:port` (port 1-65535). No spaces, credentials or paths, and at most 255 characters.
 - **Rate limits** (named limiters in `AppServiceProvider`, HTTP 429 when exceeded):
   - pool changes: 10/min per user;
   - avatar uploads: 5/min per user;
@@ -73,7 +78,7 @@ php artisan test
   ```
   or in SQL: `SELECT * FROM pool_audit_logs WHERE miner_id = 1 ORDER BY created_at DESC;`
 - **Avatars:**
-  - accepted: JPEG or PNG, up to 2 MB and 4000×4000;
+  - accepted: JPEG or PNG, up to 2 MB and 4000x4000;
   - the real type is detected from the file contents, then GD decodes it and re-encodes it as a new JPEG, which drops any appended code or metadata;
   - stored as `avatars/<uuid>.jpg` on the private disk (`storage/app/private`); the old file is deleted on re-upload and on account deletion;
   - served only to the logged-in owner, as `image/jpeg` with `X-Content-Type-Options: nosniff`.
@@ -81,8 +86,12 @@ php artisan test
   - enabling and confirming require a recent password confirmation; disabling and regenerating recovery codes require the current password;
   - the secret is stored with the `encrypted` cast;
   - at login, a 2FA user gets only a pending session state until a valid code or one of 8 hashed, single-use recovery codes is entered;
-  - a used time window can't be replayed, and a ±1 step drift is allowed;
+  - a used time window can't be replayed, and a +/-1 step drift is allowed;
   - users without 2FA log in as before.
+
+## Part 2: Code review
+
+See [CODE_REVIEW.md](CODE_REVIEW.md) for the list of problems in the two snippets and the fixed versions.
 
 ## Part 3: Deployment and backups
 
@@ -147,8 +156,17 @@ nothing, because `Auth::login()` already regenerates the session.
 
 **A second one.** I asked only for Breeze, a Miner model and a policy, but Claude Code also installed
 Laravel Boost and generated extra files. I noticed the unrequested files in its summary and had them
-removed. The restored `CLAUDE.md` still told agents to install Boost, so I deleted that block as well.
+removed. The starter's `CLAUDE.md` and `AGENTS.md` still told agents to install Boost, so I replaced
+those blocks with short project notes.
 
 **What I take from it.** AI output looks right and passes its own tests, so every test needs a failing
 case, and anything the AI adds beyond the request needs a review. Its "all checks passed" reports are
 not proof. The tests in this repo are.
+
+## What I would improve with more time
+
+- An owner-only audit log viewer, and shipping the log to append-only storage.
+- Explicit trusted-proxy configuration, and rate limiting by IP as well as by user.
+- A GitHub Actions workflow that runs the tests on every push.
+- A confirmation email when 2FA recovery codes are regenerated, and a "trusted device" option.
+- Virus scanning for uploads (ClamAV).
