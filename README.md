@@ -83,3 +83,45 @@ php artisan test
   - at login, a 2FA user gets only a pending session state until a valid code or one of 8 hashed, single-use recovery codes is entered;
   - a used time window can't be replayed, and a ±1 step drift is allowed;
   - users without 2FA log in as before.
+
+## Part 3: Deployment and backups
+
+### Deploying on a fresh Ubuntu 24.04 server
+
+1. **Access and firewall.** Create a non-root `deploy` user with an SSH key, disable root login and
+   password login in `sshd_config`. UFW allows only OpenSSH, 80 and 443 (`ufw default deny incoming`).
+   Enable `unattended-upgrades`, and optionally `fail2ban`.
+2. **Software.** nginx, PHP 8.3-FPM (`mbstring xml curl mysql gd zip bcmath`), MySQL, Composer, Git.
+   Create a database and a dedicated MySQL user with rights on that database only.
+3. **App.** Clone to `/var/www/miner-manager` as `deploy`, then
+   `composer install --no-dev --optimize-autoloader`. Build the assets (`npm ci && npm run build`).
+   Production `.env`: `APP_ENV=production`, `APP_DEBUG=false`, real `APP_URL`, the MySQL credentials.
+   Run `php artisan key:generate`, `migrate --force`, then `config:cache route:cache view:cache`.
+4. **Permissions.** Code owned by `deploy`, group `www-data`. `.env` is `640`. Only `storage/` and
+   `bootstrap/cache/` are writable by `www-data`; nothing else is.
+5. **nginx.** `root` is `/var/www/miner-manager/public`. Only `index.php` is passed to PHP-FPM
+   (`location = /index.php`), dotfiles are denied, and PHP is never executed from upload paths.
+   Avatars are stored on the private disk and served through a controller, not through nginx.
+6. **SSL.** `certbot --nginx` issues the certificate and sets up auto-renewal. HTTP redirects to
+   HTTPS, HSTS is enabled. If the app sits behind a proxy or load balancer, configure Laravel's trusted
+   proxies so the IP written to the audit log is the real client IP.
+
+### Backups that the web server cannot read or delete
+
+The goal: if the web server (the `www-data` user, or the app) is compromised, the attacker can neither
+read the backups nor destroy them.
+
+- **Separate identity.** Backups run as a root-owned systemd timer. The script and its credentials live
+  in a root-only location (`chmod 600`), outside the app folder and unreadable by `www-data`.
+- **What is backed up.** A `mysqldump --single-transaction` (using a read-only DB user), the private
+  avatar storage, and the config needed to rebuild (not the code, which is in Git). Secrets from `.env`
+  are kept in a password manager.
+- **Encrypted and push-only, off the server.** `restic` writes encrypted snapshots to remote storage,
+  for example S3 with **Object Lock** (or restic's REST server in `--append-only` mode). The credentials
+  on the server can **add** data but cannot delete or overwrite old snapshots.
+- **Deletion and pruning** happen from a separate trusted machine with different credentials that never
+  touch the web server, so even a root compromise of the web server cannot remove the history.
+- **Schedule and checks.** Daily backup, retention such as 7 daily, 4 weekly and 6 monthly. An alert if
+  no new snapshot arrives in 26 hours, and a restore test into a scratch server every quarter, because a
+  backup that has never been restored is not proven.
+  
