@@ -1,58 +1,85 @@
-<p align="center"><a href="https://laravel.com" target="_blank"><img src="https://raw.githubusercontent.com/laravel/art/master/logo-lockup/5%20SVG/2%20CMYK/1%20Full%20Color/laravel-logolockup-cmyk-red.svg" width="400" alt="Laravel Logo"></a></p>
+## Part 2 (code review):
+ see [CODE_REVIEW.md](CODE_REVIEW.md).
+ 
+# Miner Manager
 
-<p align="center">
-<a href="https://github.com/laravel/framework/actions"><img src="https://github.com/laravel/framework/workflows/tests/badge.svg" alt="Build Status"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/dt/laravel/framework" alt="Total Downloads"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/v/laravel/framework" alt="Latest Stable Version"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/l/laravel/framework" alt="License"></a>
-</p>
+A Laravel 13 app (Breeze, Blade) for managing your crypto miners and their stratum pool settings.
 
-## About Laravel
+## Setup
 
-Laravel is a web application framework with expressive, elegant syntax. We believe development must be an enjoyable and creative experience to be truly fulfilling. Laravel takes the pain out of development by easing common tasks used in many web projects, such as:
+### Requirements
 
-- [Simple, fast routing engine](https://laravel.com/docs/routing).
-- [Powerful dependency injection container](https://laravel.com/docs/container).
-- Multiple back-ends for [session](https://laravel.com/docs/session) and [cache](https://laravel.com/docs/cache) storage.
-- Expressive, intuitive [database ORM](https://laravel.com/docs/eloquent).
-- Database agnostic [schema migrations](https://laravel.com/docs/migrations).
-- [Robust background job processing](https://laravel.com/docs/queues).
-- [Real-time event broadcasting](https://laravel.com/docs/broadcasting).
+- PHP 8.3+ (`composer.json` requires `^8.3`) with the **GD** extension (used to re-encode avatars)
+- Composer
+- MySQL (optional; SQLite is the default)
+- Node.js 20.19+ or 22.12+ (required by Vite 8) and npm
 
-Laravel is accessible, powerful, and provides tools required for large, robust applications.
+### Install
 
-## Learning Laravel
-
-Laravel has the most extensive and thorough [documentation](https://laravel.com/docs) and video tutorial library of all modern web application frameworks, making it a breeze to get started with the framework.
-
-In addition, [Laracasts](https://laracasts.com) contains thousands of video tutorials on a range of topics including Laravel, modern PHP, unit testing, and JavaScript. Boost your skills by digging into our comprehensive video library.
-
-You can also watch bite-sized lessons with real-world projects on [Laravel Learn](https://laravel.com/learn), where you will be guided through building a Laravel application from scratch while learning PHP fundamentals.
-
-## Agentic Development
-
-Laravel's predictable structure and conventions make it ideal for AI coding agents like Claude Code, Cursor, and GitHub Copilot. Install [Laravel Boost](https://laravel.com/docs/ai) to supercharge your AI workflow:
-
-```bash
-composer require laravel/boost --dev
-
-php artisan boost:install
+```sh
+composer install
+cp .env.example .env
+php artisan key:generate
+php artisan migrate
+npm install
+npm run build
+php artisan serve
 ```
 
-Boost provides your agent 15+ tools and skills that help agents build Laravel applications while following best practices.
+Open http://localhost:8000 and register an account. Sessions and the cache (which holds the rate-limit counters) use the `database` driver, so `migrate` creates their tables too.
 
-## Contributing
+`.env.example` uses SQLite (`database/database.sqlite`), so no database setup is needed. On a fresh clone `migrate` asks to create the file; answer yes.
 
-Thank you for considering contributing to the Laravel framework! The contribution guide can be found in the [Laravel documentation](https://laravel.com/docs/contributions).
+### MySQL (optional, used in production)
 
-## Code of Conduct
+Create the database:
 
-In order to ensure that the Laravel community is welcoming to all, please review and abide by the [Code of Conduct](https://laravel.com/docs/contributions#code-of-conduct).
+```sql
+CREATE DATABASE miner_manager CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+```
 
-## Security Vulnerabilities
+In `.env`, replace the `DB_*` block with your values, then run `php artisan migrate`:
 
-If you discover a security vulnerability within Laravel, please send an e-mail to Taylor Otwell via [taylor@laravel.com](mailto:taylor@laravel.com). All security vulnerabilities will be promptly addressed.
+```dotenv
+DB_CONNECTION=mysql
+DB_HOST=127.0.0.1
+DB_PORT=3306
+DB_DATABASE=miner_manager
+DB_USERNAME=root
+DB_PASSWORD=
+```
 
-## License
+Note: `lockForUpdate()` has no effect on SQLite, so the row locking in `updatePool` (see Audit log below) only applies on MySQL.
 
-The Laravel framework is open-sourced software licensed under the [MIT license](https://opensource.org/licenses/MIT).
+### Tests
+
+```sh
+php artisan test
+```
+
+`phpunit.xml` runs the tests against in-memory SQLite (`DB_DATABASE=:memory:`) with array cache and sessions, so you don't need MySQL or a built frontend. The tests live in `tests/Feature` and fake the private disk with `Storage::fake`.
+
+## How it works
+
+- **Miners:** each miner belongs to a user. `MinerPolicy` allows view, update and delete only for the owner. `user_id` is never mass-assignable; `store` sets it from the logged-in user.
+- **Pool URL validation:** one shared rule, `App\Rules\StratumPoolUrl`, for adding a miner and changing its pool: `stratum+tcp://` or `stratum+ssl://`, then `host:port` (port 1–65535). No spaces, credentials or paths, and at most 255 characters.
+- **Rate limits** (named limiters in `AppServiceProvider`, HTTP 429 when exceeded):
+  - pool changes: 10/min per user;
+  - avatar uploads: 5/min per user;
+  - 2FA confirmation and login challenge: 5/min each, counted separately.
+- **Audit log:** `updatePool` locks the miner row (`lockForUpdate`), then saves the change and writes a `pool_audit_logs` row in one transaction. The row holds the user, miner, old and new URL, IP and time. Only real changes are logged. `user_id` and `miner_id` become `NULL` when the user or miner is deleted, so history survives. To query it:
+  ```sh
+  php artisan tinker --execute="dump(App\Models\PoolAuditLog::where('miner_id', 1)->latest('created_at')->get()->toArray());"
+  ```
+  or in SQL: `SELECT * FROM pool_audit_logs WHERE miner_id = 1 ORDER BY created_at DESC;`
+- **Avatars:**
+  - accepted: JPEG or PNG, up to 2 MB and 4000×4000;
+  - the real type is detected from the file contents, then GD decodes it and re-encodes it as a new JPEG, which drops any appended code or metadata;
+  - stored as `avatars/<uuid>.jpg` on the private disk (`storage/app/private`); the old file is deleted on re-upload and on account deletion;
+  - served only to the logged-in owner, as `image/jpeg` with `X-Content-Type-Options: nosniff`.
+- **TOTP two-factor authentication** (`pragmarx/google2fa`, inline SVG QR from `bacon/bacon-qr-code`):
+  - enabling and confirming require a recent password confirmation; disabling and regenerating recovery codes require the current password;
+  - the secret is stored with the `encrypted` cast;
+  - at login, a 2FA user gets only a pending session state until a valid code or one of 8 hashed, single-use recovery codes is entered;
+  - a used time window can't be replayed, and a ±1 step drift is allowed;
+  - users without 2FA log in as before.
