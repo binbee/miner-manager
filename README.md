@@ -124,4 +124,31 @@ read the backups nor destroy them.
 - **Schedule and checks.** Daily backup, retention such as 7 daily, 4 weekly and 6 monthly. An alert if
   no new snapshot arrives in 26 hours, and a restore test into a scratch server every quarter, because a
   backup that has never been restored is not proven.
-  
+
+## Part 4: AI workflow
+
+**Tools.** I used Claude Code (VS Code extension) to write most of the code, one small prompt at a
+time. I also used Claude in the chat app to plan the order of work and to review its output. No other
+AI tool was used.
+
+**How I worked.** One feature per prompt ("do only this, then stop and list the files you changed"),
+a read of every diff before accepting it, and one Git commit per step. For every security protection I
+did a "break it" check: remove the protection, run the tests, and confirm that the matching test fails.
+I ran this myself on the rate limit (removing `throttle:pool-change` made the 429 test fail) and had
+Claude Code run it for the rest.
+
+**One real example where the AI got something wrong.** Claude Code wrote a test that the session id
+changes after a 2FA login (protection against session fixation). The test passed, but it also passed
+when the protection was removed. The test client doesn't send the session cookie between requests, so
+every request started with a new session id and the "id changed" check was always true. The break-it
+check exposed it. Claude Code then fixed the test: it now sends the cookie explicitly and first proves
+that a wrong code keeps the same id. It also showed that removing my extra `regenerate()` call breaks
+nothing, because `Auth::login()` already regenerates the session.
+
+**A second one.** I asked only for Breeze, a Miner model and a policy, but Claude Code also installed
+Laravel Boost and generated extra files. I noticed the unrequested files in its summary and had them
+removed. The restored `CLAUDE.md` still told agents to install Boost, so I deleted that block as well.
+
+**What I take from it.** AI output looks right and passes its own tests, so every test needs a failing
+case, and anything the AI adds beyond the request needs a review. Its "all checks passed" reports are
+not proof. The tests in this repo are.
